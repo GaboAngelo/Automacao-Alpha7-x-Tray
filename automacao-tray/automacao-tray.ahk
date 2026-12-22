@@ -4,13 +4,15 @@
 #Include %A_ScriptDir%\OCR.ahk
 ; =====================================================================
 ;  AUTOMAÇÃO TRAY  -  notebook do caixa (laptop-pnv34uuv, tela 1366x768)
-;  Versão 3.0, de 21/12/2026
+;  Versão 3.1, de 22/12/2026
 ;
 ;  PARTE 1  A7Pharma: abre, entra, gera o relatório "Análise de Orçamento"
 ;           com o perfil "Automacao Tray" (Status Confirmado, Depósito
-;           Central, Mês Atual) e imprime na Epson.
+;           Central, Mês Atual), salva a lista de pedidos dele num
+;           arquivo CSV e imprime na Epson.
 ;  PARTE 2  PDV: abre, entra, fecha os comunicados e fecha as vendas TRAY
-;           uma a uma. Não compara preço. Cada venda é fechada UMA vez só,
+;           uma a uma, SÓ as dos pedidos que saíram no relatório (pelo
+;           número, lido do CSV). Não compara preço. Cada venda é fechada UMA vez só,
 ;           e a prova de que fechou certo é o pedido sair da lista:
 ;            1. marca a linha do pedido e confere se foi ela que marcou;
 ;            2. abre, espera todos os produtos entrarem na tela;
@@ -24,7 +26,7 @@
 ;
 ;  NO FIM   grava um resumo na pasta "Resumos" (abre no navegador, dá para
 ;           imprimir): hora do relatório, vendas confirmadas, o que é para
-;           conferir, o que chegou depois do horário e o que foi pulado.
+;           conferir, o que não estava no relatório e o que foi pulado.
 ;
 ;  A ordem importa: depois de finalizada no PDV, a venda sai do status
 ;  Confirmado e some do relatório. Se o relatório falhar, o PDV não é
@@ -47,7 +49,7 @@
 ;   incomodar" ligado e ninguém usando o notebook até terminar.
 ; =====================================================================
 
-VERSAO := "3.0"
+VERSAO := "3.1"
 SetTitleMatchMode 2
 SendMode "Event"            ; teclas com pausa entre elas: o PDV é em Java e perde teclas rápidas demais
 SetKeyDelay 60, 40
@@ -70,7 +72,7 @@ PDV_USUARIO := "340"                 ; usuário do PDV - troque aqui
 PDV_SENHA   := ""                    ; senha desse usuário
 
 CONFIRMAR_PDV_SE_RELATORIO_FALHAR := false  ; false = sem relatório, não mexe no PDV
-LIMITAR_PELO_RELATORIO := true              ; true = só confirma pedidos até o horário do relatório
+LIMITAR_PELO_RELATORIO := true              ; true = só confirma os pedidos que saíram no relatório
 MAX_VENDAS  := 500                          ; trava de segurança por execução
 MAX_PULADOS_SEGUIDOS := 5                   ; para se vários pedidos seguidos derem erro
                                             ; (o aviso de Código IBGE não conta)
@@ -89,6 +91,7 @@ P_PERFIS     := [114, 159]
 P_CARREGAR   := [149, 183]
 P_ATUALIZAR  := [1318, 246]
 P_ICONE_IMPR := [38, 243]
+P_ICONE_SALVAR := [15, 243]
 FECHAR_X     := 1320          ; botão Fechar: 18 px acima do fim da área útil
 R_PERFIL_FILTRO := [648, 44]  ; dentro da janela "Perfil de Filtros"
 R_PERFIL_LINHA1 := [395, 83]
@@ -99,6 +102,11 @@ R_BLOQ_USUARIO  := [181, 116] ; dentro de "Bloqueio por Inatividade"
 R_BLOQ_SENHA    := [181, 144]
 R_IMPRIMIR_BTN  := [364, 354] ; dentro da janela "Imprimir"
 R_IMPRIMIR_CANC := [435, 354]
+R_SALVAR_TIPO   := [480, 295] ; dentro da janela "Salvar": seta de "Arquivos do Tipo"
+R_SALVAR_CSV    := [154, 244] ; "CSV (*.csv)" na lista que abre
+R_SALVAR_NOME   := [300, 272]
+R_SALVAR_BTN    := [383, 332]
+R_SALVAR_CANC   := [455, 332]
 ; PDV: tela inicial e lista "Abrir Orçamento"
 PDV_ICONE    := [509, 81]     ; ícone "?" roxo da tela inicial
 COR_ROXO     := 0x652178
@@ -123,11 +131,13 @@ A7_HWND := 0, PDV_HWND := 0
 IMPRESSORA_ANTERIOR := ""
 INICIO := A_Now
 HORA_CORTE := ""                         ; hora do relatório (aaaammddhhmmss)
+NO_RELATORIO := Map()                    ; números dos pedidos que saíram no relatório
+TEM_LISTA := false                       ; true = o CSV do relatório foi lido
 PERIODO_INI := ""                        ; começo do filtro "Data Hora" do relatório, lido da tela
 PAUSADO_MS := 0                          ; tempo em que o passo a passo ficou esperando você
 FECHADOS := []                           ; pedidos que o script fechou (no ensaio: que fecharia)
 PULADOS := []                            ; fazer à mão
-DEPOIS := []                             ; ficaram na lista: chegaram depois do relatório
+DEPOIS := []                             ; ficaram na lista: não estavam no relatório
 FORA := []                               ; ficaram na lista: fora do período do relatório
 ADIADOS := Map()                         ; os de DEPOIS e FORA, pela linha lida (não mudam de grupo)
 IGNORADOS := Map()                       ; pedidos do site com outra forma de pagamento, pela linha lida
@@ -670,6 +680,7 @@ ParteRelatorio() {
         Falha("O relatório não apareceu em 2 minutos. Nada foi impresso.")
     Sleep 1500
     ConferirHoraRelatorio(tinhaOutro)
+    SalvarPedidos()
 
     ; 5) imprimir na impressora escolhida
     IMPRESSORA_ANTERIOR := ImpressoraPadrao()
@@ -690,6 +701,63 @@ ParteRelatorio() {
     ; 6) fechar só a aba do relatório
     ClicarA7([FECHAR_X, AreaUtilBaixo() - 18])
     Sleep 1000
+}
+
+; Salva o relatório em CSV e guarda os números dos pedidos dele: só esses podem ser fechados.
+; (A hora sozinha não basta: em 22/12/2026 um pedido das 11:47:54 não saiu no relatório das 11:47:56.)
+SalvarPedidos() {
+    global TEM_LISTA
+    DirCreate(PASTA_RESUMOS)
+    arq := PASTA_RESUMOS "\Relatorio Tray " FormatTime(INICIO, "yyyy-MM-dd HHmm") (MODO = "ENSAIO" ? " ENSAIO" : "") ".csv"
+    if FileExist(arq)
+        FileDelete(arq)
+    ClicarA7(P_ICONE_SALVAR)
+    h := EsperarJanela("Salvar", "A7", 20)
+    if !h
+        Falha("A janela de salvar o relatório não abriu. Nada foi impresso.")
+    Sleep 1000
+    loop 3 {
+        ClicarNaJanela(h, R_SALVAR_TIPO)
+        Sleep 900
+        ClicarNaJanela(h, R_SALVAR_CSV)
+        Sleep 900
+        if (ehCsv := TipoCsv(h))
+            break
+    }
+    if !ehCsv {
+        ClicarNaJanela(h, R_SALVAR_CANC)
+        Falha("Não consegui escolher o tipo CSV para salvar o relatório. Nada foi impresso.")
+    }
+    ClicarNaJanela(h, R_SALVAR_NOME)
+    Send("^a")
+    Send("{Text}" arq)
+    Sleep 500
+    ClicarNaJanela(h, R_SALVAR_BTN)
+    if !WinWaitClose(h, , 15) || !Espera(() => FileExist(arq), 20, 500)
+        Falha("O A7Pharma não salvou a lista de pedidos do relatório. Nada foi impresso.")
+    texto := ""
+    loop 10 {                            ; espera o arquivo parar de crescer
+        anterior := texto
+        Sleep 1000
+        try
+            texto := FileRead(arq, "UTF-8")
+        if texto != "" && texto = anterior
+            break
+    }
+    if !InStr(SemAcento(SubStr(texto, 1, 40)), "Identifica")
+        Falha("O arquivo do relatório não veio com o número dos pedidos na primeira coluna. Nada foi impresso.")
+    for linha in StrSplit(texto, "`n")
+        if RegExMatch(linha, '^"?(E\d{9})\b', &m)
+            NO_RELATORIO[m[1]] := true
+    TEM_LISTA := true
+    Anotar("Pedidos no relatório: " NO_RELATORIO.Count)
+    if !NO_RELATORIO.Count
+        Avisar("O relatório não tem nenhum pedido do site.")
+}
+
+TipoCsv(h) {
+    VisivelPos(h, &x, &y)
+    return Tem(TextoDe(LerTela(x + 120, y + 284, 340, 24, 3)), "CSV")
 }
 
 Imprimir() {
@@ -818,13 +886,15 @@ EstadoDialogo(dlg, &texto, &res) {
         return "OUTRO"                   ; ainda desenhando
     if Tem(t, "realmente fechar")
         return "FECHAR_PDV"
-    if Tem(t, "Deseja") && Tem(t, "tualizar") && Tem(t, "banco", "base de dados")
+    ; "Atualizar a Base de Dados do PDV? Confirma a atualização da base de dados agora?"
+    if Tem(t, "Confirma", "Deseja") && Tem(t, "tualizar", "tualizacao") && Tem(t, "banco", "base de dados")
         return "ATUALIZAR_BANCO"
     if Tem(t, "Nenhum Orcamento", "para ser Aberto")
         return "SEM_PEDIDOS"
     if Tem(t, "processando", "aguarde", "tualizando")
         return "PROCESSANDO"
-    if Tem(t, "IBGE")
+    ; o segundo é a lista de produtos com tributação errada, que vem depois de atualizar a base: é só dar OK
+    if Tem(t, "IBGE", "problemas com a Tribut", "Tributacao dos Produtos", "corrigir a tribut")
         return "AVISO"
     ; só é um aviso simples se o único botão for OK; o que tem escolha eu não respondo
     return SoTemOK(res, y + alt - 48) || SoTemOK(LerTela(Max(x, 0), y + alt - 48, larg, 48, 3), y) ? "AVISO" : "PERGUNTA"
@@ -901,9 +971,9 @@ ResponderNaoFechar(dlg) {
     WinWaitClose(dlg, , 5)
 }
 
-; "Deseja atualizar o banco de dados?": a resposta é sempre Sim
+; pergunta de atualizar a base de dados (primeira abertura do dia): a resposta é sempre Sim
 ResponderSimBanco(dlg) {
-    Anotar("PDV perguntou 'Deseja atualizar o banco de dados?': respondendo Sim.")
+    Anotar("PDV perguntou se atualiza a base de dados: respondendo Sim.")
     if !ClicarBotao(dlg, "Sim")
         FecharAviso(dlg)                 ; o "Sim" já vem marcado: Enter
     WinWaitClose(dlg, , 5)
@@ -919,8 +989,12 @@ EsperarMudar(st, segundos) {
 ; de atualizar o banco de dados
 GarantirJanelaPDV() {
     global PDV_HWND
-    if PDV_HWND && WinExist(PDV_HWND)
+    if PDV_HWND && WinExist(PDV_HWND) {
+        ; na primeira abertura do dia ele abre pequeno, e com uma pergunta por cima não maximiza
+        if WinGetMinMax(PDV_HWND) != 1 && !DialogoPDV() && Focar(PDV_HWND)
+            Maximizar(PDV_HWND)
         return true
+    }
     PDV_HWND := JanelaDe("PDV - NF-e", "PDV")
     if !PDV_HWND
         return false
@@ -933,16 +1007,19 @@ LoginPDV(dlg) {
     static vezes := 0
     if PDV_SENHA = ""
         Falha("Preencha PDV_SENHA na configuração.")
+    if !dlg {
+        ; a pergunta da base de dados aparece uns segundos depois de o PDV abrir: ela vem primeiro
+        if Espera(DialogoPDV, 8, 500) || !TeclaPDV("^l")
+            return
+        if !Espera(DialogoPDV, 10, 300)
+            Falha("A tela de login do PDV não abriu.")
+        dlg := JanelaDe("Login", "PDV")
+        if !dlg
+            return                       ; abriu outra coisa por cima: vê o que é
+    }
     vezes += 1
     if vezes > 2
         Falha("O PDV continua pedindo login depois de duas tentativas.")
-    if !dlg {
-        if !TeclaPDV("^l")
-            return
-        dlg := EsperarJanela("Login", "PDV", 10)
-        if !dlg
-            Falha("A tela de login do PDV não abriu.")
-    }
     Confirma("Vou fazer login no PDV com o usuário " PDV_USUARIO ".")
     Sleep 500
     if !Focar(dlg)
@@ -1290,9 +1367,20 @@ LadoDaHora(quando) {
     return quando > Corte() ? "DEPOIS" : "AGORA"
 }
 
+; O pedido saiu no relatório? "" = não deu para ler o número com certeza, ou ele diz que está
+; no relatório mas a hora é de bem depois (número lido errado)
+LadoDoNumero(numero, hora) {
+    if numero = ""
+        return ""
+    if NO_RELATORIO.Has(numero)
+        return (hora != "" && hora > DateAdd(Corte(), 5, "Minutes")) ? "" : "AGORA"
+    return (hora != "" && LadoDaHora(hora) = "FORA") ? "FORA" : "DEPOIS"
+}
+
 ; Um número trocado na hora pode mudar o pedido de lado. Por isso compara o que a linha diz
 ; em ampliações diferentes: 2 têm que concordar, ou 3 se o pedido for do dia do relatório.
-; Acerta também o número e a hora pelo que se repetiu. "" = não deu para ter certeza
+; Acerta também o número e a hora pelo que se repetiu. "" = não deu para ter certeza.
+; Com a lista do relatório, quem decide é o número do pedido (LadoDoNumero)
 ConferirLinha(L) {
     lados := Map(), horas := Map(), numeros := Map()
     onde := "", hora := "", numero := "", iguais := 2
@@ -1310,14 +1398,16 @@ ConferirLinha(L) {
                 iguais := 3
         }
         onde := MaisLido(lados, iguais), hora := MaisLido(horas, 2), numero := MaisLido(numeros, 2)
-        if onde != "" && hora != "" && numero != ""
+        if (onde != "" || TEM_LISTA) && hora != "" && numero != ""
             break
     }
+    if TEM_LISTA && LIMITAR_PELO_RELATORIO
+        onde := LadoDoNumero(numero, hora)
     if numero != ""
         L.id := numero, L.numeroCerto := true
     if hora = "" && onde != ""           ; nenhuma hora se repetiu: fica uma que esteja do lado certo
         for escala, N in L.leituras
-            if hora = "" && IsObject(N) && N.quando != "" && LadoDaHora(N.quando) = onde
+            if hora = "" && IsObject(N) && N.quando != "" && (TEM_LISTA || LadoDaHora(N.quando) = onde)
                 hora := N.quando
     if hora != ""
         L.quando := hora
@@ -1339,9 +1429,11 @@ MaisLido(leituras, minimo) {
 ; É o mesmo pedido em outra leitura? A mesma hora, com no máximo um caractere trocado no
 ; número; ou o mesmo número, se ele foi confirmado nas duas vezes
 MesmoPedido(a, b) {
+    if a.numeroCerto && b.numeroCerto
+        return a.id = b.id
     if a.quando != "" && a.quando = b.quando
         return !IdentOk(a.id) || !IdentOk(b.id) || Diferencas(a.id, b.id) <= 1
-    return a.numeroCerto && b.numeroCerto && a.id = b.id
+    return false
 }
 
 AcharEm(lista, L) {
@@ -1390,7 +1482,7 @@ LerListaPDV(tudo := false) {
             }
             CompletarLinha(L)
             if L.forma = "OUTRA" {
-                IGNORADOS[L.texto] := true
+                IGNORADOS[L.texto] := L.id
                 continue
             }
             onde := ConferirLinha(L)
@@ -1409,7 +1501,7 @@ LerListaPDV(tudo := false) {
                 continue
             if L.forma = "?" || onde = "" {
                 if !JaPulei(L.texto)
-                    Pular(L, "não consegui ler " (L.forma = "?" ? "a forma de pagamento" : "a data e a hora") " dele na lista")
+                    Pular(L, "não consegui ler " (L.forma = "?" ? "a forma de pagamento" : TEM_LISTA ? "com certeza o número" : "a data e a hora") " dele na lista")
                 continue
             }
             if onde != "AGORA" {
@@ -1674,7 +1766,8 @@ EntrarNoPDV() {
     }
     ChegarNoMenuPDV(PDV_ABRIR_MIN)       ; atualização do banco, login, comunicados...
     if LIMITAR_PELO_RELATORIO
-        Anotar("PDV: só vou fechar pedidos com Data Hora até " DataBonita(Corte())
+        Anotar(TEM_LISTA ? "PDV: só vou fechar os " NO_RELATORIO.Count " pedidos que saíram no relatório."
+            : "PDV: só vou fechar pedidos com Data Hora até " DataBonita(Corte())
             . (HORA_CORTE = "" ? " (relatório não gerado: usei o início da execução)" : " (hora do relatório)"))
 }
 
@@ -1782,6 +1875,23 @@ EnsaioPDV() {
         FECHADOS.Push(NovoPedido(L))
 }
 
+; pedidos que saíram no papel e o script não fechou nem pulou
+ConferirPapel() {
+    if !TEM_LISTA || !LISTA_COMPLETA
+        return
+    vistos := Map(), faltam := "", n := 0
+    for lista in [FECHADOS, PULADOS]
+        for p in lista
+            vistos[p.id] := true
+    for texto, id in IGNORADOS
+        vistos[id] := true
+    for id in NO_RELATORIO
+        if !vistos.Has(id)
+            n += 1, faltam .= (n > 1 ? ", " : "") id
+    if n
+        Avisar("Estavam no relatório e não apareceram na lista do PDV (" n "): " SubStr(faltam, 1, 600) ". Confira se já tinham sido fechados.")
+}
+
 ; ============================== RESUMO ===============================
 Esc(t) {
     return StrReplace(StrReplace(StrReplace(StrReplace(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;")
@@ -1854,7 +1964,8 @@ GerarResumo(okRelatorio) {
        . (HORA_CORTE != "" ? 'gerado às <b>' FormatTime(HORA_CORTE, "HH:mm:ss") '</b>' : 'não foi gerado')
        . (!okRelatorio ? ' (falhou)' : ensaio ? ', sem imprimir' : ' e enviado para a impressora ' Esc(IMPRESSORA)) '</p>'
     if LIMITAR_PELO_RELATORIO
-        h .= '<p class="info">Só entram pedidos com Data Hora até <b>' DataBonita(Corte()) '</b></p>'
+        h .= '<p class="info">' (TEM_LISTA ? 'Só entram os <b>' NO_RELATORIO.Count '</b> pedidos que saíram no relatório'
+            : 'Só entram pedidos com Data Hora até <b>' DataBonita(Corte()) '</b>') '</p>'
 
     h .= '<section id="avisos">'
     for msg in ERROS
@@ -1867,13 +1978,13 @@ GerarResumo(okRelatorio) {
        . '<div class="cx ok">' (ensaio ? 'Seriam confirmadas' : 'Vendas confirmadas') '<b>' conf.Length '</b></div>'
        . '<div class="cx pul">Conferir à mão<b>' conferir.Length '</b></div>'
        . '<div class="cx pul">Puladas (fazer à mão)<b>' pul.Length '</b></div>'
-       . '<div class="cx dep">Chegaram depois<b>' dep.Length '</b></div></div>'
+       . '<div class="cx dep">Não estavam no relatório<b>' dep.Length '</b></div></div>'
 
     h .= Secao("confirmadas", ensaio ? "Seriam confirmadas" : "Vendas confirmadas",
         ["#", "Pedido", "Data/hora do pedido", "Cliente", "Valor", "Confirmada às"], conf)
     h .= Secao("conferir", "Conferir à mão no PDV", ["Pedido", "Data/hora do pedido", "Cliente", "Hora", "Motivo"], conferir)
     h .= Secao("puladas", "Puladas – fazer à mão no PDV", ["Pedido", "Data/hora do pedido", "Valor", "Motivo"], pul)
-    h .= Secao("depois", "Chegaram depois do relatório – ficaram na lista", ["Pedido", "Data/hora do pedido", "Valor"], dep,
+    h .= Secao("depois", "Não estavam no relatório – ficaram na lista", ["Pedido", "Data/hora do pedido", "Valor"], dep,
         LISTA_COMPLETA ? "" : "A lista do PDV não foi lida até o fim; esta parte pode estar incompleta.")
     h .= Secao("fora", "Fora do período do relatório – não saíram no papel e ficaram na lista", ["Pedido", "Data/hora do pedido", "Valor"], foraP)
     h .= '<p class="info" style="margin-top:24px">Detalhes passo a passo: ' Esc(LOG_ARQ) '</p></body></html>'
@@ -1917,11 +2028,12 @@ else
 if okRelatorio && MODO != "ENSAIO"
     ConferirFila()
 
+ConferirPapel()
 qtd := 0
 for f in FECHADOS
     qtd += Confirmada(f) ? 1 : 0
 fimMsg := (MODO = "ENSAIO" ? "Fim do ENSAIO (nada foi confirmado). Seriam confirmadas: " : "Fim. Vendas confirmadas: ") qtd
-    . " | Conferir à mão: " (FECHADOS.Length - qtd) " | Puladas: " PULADOS.Length " | Chegaram depois: " DEPOIS.Length
+    . " | Conferir à mão: " (FECHADOS.Length - qtd) " | Puladas: " PULADOS.Length " | Não estavam no relatório: " DEPOIS.Length
 Anotar(fimMsg)
 arqResumo := ""
 try {

@@ -2,11 +2,11 @@
 
 Automação em **AutoHotkey v2** que roda no notebook do caixa da farmácia e faz, sem ninguém mexer:
 
-1. **Relatório (A7Pharma):** gera o relatório *Análise de Orçamento* com o perfil `Automacao Tray` (Status Confirmado, Depósito Central, Mês Atual) e imprime na Epson.
-2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** feitas até o horário do relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
-3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que chegaram depois do horário.
+1. **Relatório (A7Pharma):** gera o relatório *Análise de Orçamento* com o perfil `Automacao Tray` (Status Confirmado, Depósito Central, Mês Atual), salva a lista de pedidos dele em CSV e imprime na Epson.
+2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** cujo número saiu no relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
+3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que não estavam no relatório.
 
-Agendada de segunda a sexta às 05:00. Versão 3.0, de 21/12/2026.
+Agendada de segunda a sexta às 05:00. Versão 3.1, de 22/12/2026.
 
 ## Como funciona
 
@@ -16,7 +16,7 @@ A automação controla o A7Pharma e o PDV como uma pessoa faria: lê a tela com 
 flowchart TD
     A[F2: abre a lista] --> S{O último pedido<br/>saiu da lista?}
     S -- não --> N[Não fecha de novo:<br/>vai para Conferir à mão] --> B
-    S -- sim --> B{Pedido TRAY<br/>até o corte?}
+    S -- sim --> B{Tem pedido TRAY<br/>que saiu no relatório?}
     B -- não --> Z[Fim: grava o resumo]
     B -- sim --> C[Marca a linha e clica em ENT Ok]
     C --> D{Aviso ao abrir?}
@@ -92,7 +92,7 @@ Bloco `CONFIGURAÇÃO` no começo do `automacao-tray.ahk`:
 | `PDV_EXE` | `C:\Alpha7\A7Pharma-PDV\A7Pharma-PDV.exe` | Caminho do PDV |
 | `PDV_USUARIO` / `PDV_SENHA` | `340` / vazio | Login do PDV |
 | `CONFIRMAR_PDV_SE_RELATORIO_FALHAR` | `false` | Sem relatório, não mexe no PDV |
-| `LIMITAR_PELO_RELATORIO` | `true` | Só confirma pedidos do período do relatório, com Data Hora até o segundo em que ele foi gerado |
+| `LIMITAR_PELO_RELATORIO` | `true` | Só confirma os pedidos cujo número saiu no relatório; `false` confirma todos os TRAY da lista |
 | `MAX_VENDAS` | `500` | Limite de vendas por execução |
 | `MAX_PULADOS_SEGUIDOS` | `5` | Para depois de tantos pedidos seguidos com erro ao abrir; o aviso de Código IBGE não conta |
 | `LEITURA_MS` | `500` | Intervalo entre leituras da tela no PDV (ms); 300 é mais rápido, 800 a 1000 se o notebook ficar lento |
@@ -115,18 +115,20 @@ Remover: `schtasks /delete /tn "Automacao Tray" /f`.
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| `Resumos/Resumo Tray AAAA-MM-DD HHMM.html` | Um por execução (no ensaio, com ENSAIO no nome): avisos, hora de corte, totais, tempo médio por venda e as partes Vendas confirmadas, Conferir à mão, Puladas, Chegaram depois do relatório e Fora do período do relatório |
+| `Resumos/Resumo Tray AAAA-MM-DD HHMM.html` | Um por execução (no ensaio, com ENSAIO no nome): avisos, hora do relatório, totais, tempo médio por venda e as partes Vendas confirmadas, Conferir à mão, Puladas, Não estavam no relatório e Fora do período do relatório |
+| `Resumos/Relatorio Tray AAAA-MM-DD HHMM.csv` | Itens do relatório impresso, com o número de cada pedido; é a lista que limita o que pode ser fechado |
 | `automacao-tray.log` | Cada passo com data e hora; se a automação parar, a linha `PAROU` diz o motivo |
 
 ## Regras de segurança
 
 - Só abre pedidos com Forma Pgto TRAY e confere TRAY de novo na tela de Fechamento antes do ENT. As outras formas de pagamento são ignoradas.
+- Só fecha pedido cujo número está no CSV do relatório impresso. Se o CSV não for salvo, não imprime nem mexe no PDV. Se um pedido do relatório não aparecer na lista do PDV, avisa no resumo.
 - Só finaliza depois que todos os produtos entraram na tela de venda.
 - Fecha cada pedido uma vez. Se ele continuar na lista, não fecha de novo: vai para Conferir à mão.
 - Lê o número e a hora de cada pedido em ampliações diferentes da tela até as leituras concordarem. Se não concordarem, pula o pedido e lista no resumo.
 - Aviso ao abrir o pedido (por exemplo, cidade sem código IBGE): aperta OK, pula o pedido e lista no resumo.
 - Só aperta OK em aviso que não tem outro botão. Pergunta que não conhece fica sem resposta, e a automação para.
-- "Deseja atualizar o banco de dados?": responde Sim e espera. "Deseja realmente fechar o PDV?": responde Não.
+- "Atualizar a Base de Dados do PDV?": responde Sim e espera. O aviso de produtos com problema de tributação que vem depois recebe só OK. "Deseja realmente fechar o PDV?": responde Não.
 - Nunca cancela venda, cupom ou orçamento, nunca usa F9 e nunca digita senha de supervisor.
 
 ## Senhas
@@ -137,10 +139,10 @@ O `.gitignore` deixa fora o log e a pasta `Resumos/`, que têm nomes de clientes
 
 ## Limitações conhecidas
 
-- A versão 3.0 foi testada em simulação, com telas montadas a partir de capturas do notebook do caixa. Ainda não rodou no notebook.
-- Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
+- A versão 3.1 foi testada em simulação, com telas montadas a partir de capturas do notebook do caixa. Ainda não rodou no notebook.
+- Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21 e 22/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
 - Telas desconhecidas (por exemplo, abertura de caixa) fazem a automação esperar e, se não conseguir seguir, parar com registro no log.
-- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Na simulação, a versão 3.0 leva cerca de 13 s por pedido.
+- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Na simulação, a versão 3.1 leva cerca de 13 s por pedido.
 - Se o perfil tiver gravado datas fixas em vez de Mês Atual, o relatório para de incluir o dia quando o mês virar. Nesse caso a automação para antes de imprimir e avisa.
 
 ## Créditos
