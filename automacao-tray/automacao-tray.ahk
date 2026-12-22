@@ -4,7 +4,7 @@
 #Include %A_ScriptDir%\OCR.ahk
 ; =====================================================================
 ;  AUTOMAÇÃO TRAY  -  notebook do caixa (laptop-pnv34uuv, tela 1366x768)
-;  Versão 3.1, de 22/12/2026
+;  Versão 3.2, de 22/12/2026
 ;
 ;  PARTE 1  A7Pharma: abre, entra, gera o relatório "Análise de Orçamento"
 ;           com o perfil "Automacao Tray" (Status Confirmado, Depósito
@@ -49,7 +49,7 @@
 ;   incomodar" ligado e ninguém usando o notebook até terminar.
 ; =====================================================================
 
-VERSAO := "3.1"
+VERSAO := "3.2"
 SetTitleMatchMode 2
 SendMode "Event"            ; teclas com pausa entre elas: o PDV é em Java e perde teclas rápidas demais
 SetKeyDelay 60, 40
@@ -132,6 +132,7 @@ IMPRESSORA_ANTERIOR := ""
 INICIO := A_Now
 HORA_CORTE := ""                         ; hora do relatório (aaaammddhhmmss)
 NO_RELATORIO := Map()                    ; números dos pedidos que saíram no relatório
+DATAS_ANOTADAS := 0                      ; quantas datas ilegíveis já foram para o log
 TEM_LISTA := false                       ; true = o CSV do relatório foi lido
 PERIODO_INI := ""                        ; começo do filtro "Data Hora" do relatório, lido da tela
 PAUSADO_MS := 0                          ; tempo em que o passo a passo ficou esperando você
@@ -154,6 +155,11 @@ class ListaRuim extends Error {          ; a lista não pôde ser lida
 }
 
 ; ============================== GERAL ================================
+; o que o OCR devolveu quando não deu para entender a data: serve para acertar a leitura depois
+AnotarLido(oque, t) {
+    Anotar("Não entendi a data (" oque "). Li: " SubStr(StrReplace(StrReplace(t, "`r", ""), "`n", " "), 1, 200))
+}
+
 Anotar(t) {
     FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " t "`n", LOG_ARQ, "UTF-8")
 }
@@ -267,10 +273,13 @@ SoDigitos(t) {
 
 ; todas as datas do texto: "21/12/2026 07:51:26" -> "20261221075126"
 LerDatas(t) {
+    ; entre os números pode ter sumido a barra ou os dois-pontos, ter sobrado espaço ou ter virado 1
+    sep := "(?:\s*[^\d\s]?\s*|\s?1\s?)"
+    modelo := "([0-3]\d)" sep "([01]\d)" sep "(20\d\d)\D{0,4}([0-2]\d)" sep "([0-5]\d)" sep "([0-5]\d)"
     achadas := []
     t := ComoNumero(t)
     p := 1
-    while RegExMatch(t, "(\d\d).(\d\d).(\d{4})\D{0,3}(\d\d).(\d\d).(\d\d)", &m, p) {
+    while RegExMatch(t, modelo, &m, p) {
         q := m[3] m[2] m[1] m[4] m[5] m[6]
         if SubStr(q, 1, 2) = "20" && IsTime(q) {
             achadas.Push(q)
@@ -559,6 +568,7 @@ LerPeriodo() {
     if filtro != "" && !IncluiHoje(filtro)
         filtro := LeituraFirme(LerFiltroData, 4)      ; antes de parar tudo, tem que ter certeza
     if filtro = "" {
+        AnotarLido("filtro de data", TextoDe(LerTela(153, 84, 142, 58, 2)) " | " TextoDe(LerTela(153, 84, 142, 58, 3)))
         PERIODO_INI := FormatTime(A_Now, "yyyyMM") "01000000"
         Avisar("Não consegui ler o filtro de data do relatório; usei o mês atual.")
         return
@@ -588,6 +598,7 @@ ConferirHoraRelatorio(tinhaOutro) {
     if impresso != "" && Abs(DateDiff(impresso, HORA_CORTE, "Minutes")) > 10
         impresso := LeituraFirme(LerHoraImpressa, 4)  ; antes de parar tudo, tem que ter certeza
     if impresso = "" {
+        AnotarLido("hora do relatório", TextoDe(LerTela(980, 402, 370, 26, 2)) " | " TextoDe(LerTela(980, 402, 370, 26, 3)))
         if tinhaOutro
             Falha("Não consegui ler a hora do relatório para saber se ele é novo. Nada foi impresso.")
         Avisar("Não consegui ler a hora impressa no relatório; usei a hora em que ele foi pedido.")
@@ -1216,7 +1227,7 @@ MontarLinhas(palavras, yMin, yMax) {
         digitos := SoDigitos(esq)
         id := (StrLen(digitos) >= 9 && SubStr(digitos, -9, 1) = "0") ? "E" SubStr(digitos, -9) : Trim(SubStr(esq, InStr(esq, " ", , -1)))
         quando := LerDataHora(data), pagamento := SoLetras(pgto)
-        linhas.Push({y: g.y, id: id, numeroCerto: false, forma: FormaDaLinha(pagamento, SoLetras(det)), pagamento: pagamento, quando: quando,
+        linhas.Push({y: g.y, id: id, numeroCerto: false, forma: FormaDaLinha(pagamento, SoLetras(det)), pagamento: pagamento, quando: quando, data: Trim(data),
             valor: RegExMatch(valor, "\d[\d.]*,\d\d", &v) ? v[0] : "", texto: Trim(esq " " pgto " " data)})
     }
     return linhas
@@ -1266,9 +1277,9 @@ LinhaPerdida(y) {
         N := RelerLinha(y, escala)
         leituras[escala] := N
         if IsObject(N)
-            return {y: y, id: N.id, numeroCerto: false, forma: N.forma, pagamento: N.pagamento, quando: N.quando, valor: N.valor, texto: N.texto, leituras: leituras}
+            return {y: y, id: N.id, numeroCerto: false, forma: N.forma, pagamento: N.pagamento, quando: N.quando, data: N.data, valor: N.valor, texto: N.texto, leituras: leituras}
     }
-    return {y: y, id: "?", numeroCerto: false, forma: "?", pagamento: "", quando: "", valor: "", texto: "(linha ilegível)", leituras: leituras}
+    return {y: y, id: "?", numeroCerto: false, forma: "?", pagamento: "", quando: "", data: "", valor: "", texto: "(linha ilegível)", leituras: leituras}
 }
 
 ; Linhas inteiras que estão na tela. Lista vazia ([]) = ainda não está pronta:
@@ -1300,7 +1311,7 @@ LinhasVisiveis(escala) {
             completas.Push(LinhaPerdida(y))
             y += ALTURA_LINHA
         }
-        linha.leituras := Map(escala, {id: linha.id, forma: linha.forma, pagamento: linha.pagamento, quando: linha.quando})
+        linha.leituras := Map(escala, {id: linha.id, forma: linha.forma, pagamento: linha.pagamento, quando: linha.quando, data: linha.data})
         completas.Push(linha)
         y := linha.y + ALTURA_LINHA
     }
@@ -1382,6 +1393,7 @@ LadoDoNumero(numero, hora) {
 ; Acerta também o número e a hora pelo que se repetiu. "" = não deu para ter certeza.
 ; Com a lista do relatório, quem decide é o número do pedido (LadoDoNumero)
 ConferirLinha(L) {
+    global DATAS_ANOTADAS
     lados := Map(), horas := Map(), numeros := Map()
     onde := "", hora := "", numero := "", iguais := 2
     for escala in [2, 1, 3, 4] {
@@ -1398,7 +1410,8 @@ ConferirLinha(L) {
                 iguais := 3
         }
         onde := MaisLido(lados, iguais), hora := MaisLido(horas, 2), numero := MaisLido(numeros, 2)
-        if (onde != "" || TEM_LISTA) && hora != "" && numero != ""
+        ; antes de dizer que o pedido não está no relatório, lê o número em todas as ampliações
+        if (TEM_LISTA ? NO_RELATORIO.Has(numero) : onde != "" && numero != "") && hora != ""
             break
     }
     if TEM_LISTA && LIMITAR_PELO_RELATORIO
@@ -1411,6 +1424,14 @@ ConferirLinha(L) {
                 hora := N.quando
     if hora != ""
         L.quando := hora
+    else if DATAS_ANOTADAS < 5 {
+        lido := ""
+        for escala, N in L.leituras
+            if IsObject(N)
+                lido .= " | " N.data
+        DATAS_ANOTADAS += 1
+        AnotarLido("data do pedido " L.id, lido)
+    }
     return onde
 }
 

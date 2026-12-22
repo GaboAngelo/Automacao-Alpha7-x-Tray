@@ -6,7 +6,7 @@ Automação em **AutoHotkey v2** que roda no notebook do caixa da farmácia e fa
 2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** cujo número saiu no relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
 3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que não estavam no relatório.
 
-Agendada de segunda a sexta às 05:00. Versão 3.1, de 22/12/2026.
+Agendada de segunda a sexta às 05:00. Versão 3.2, de 22/12/2026.
 
 ## Como funciona
 
@@ -139,10 +139,11 @@ O `.gitignore` deixa fora o log e a pasta `Resumos/`, que têm nomes de clientes
 
 ## Limitações conhecidas
 
-- A versão 3.1 foi testada em simulação, com telas montadas a partir de capturas do notebook do caixa. Ainda não rodou no notebook.
+- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. A 3.2 (leitura de datas mais tolerante e texto das datas ilegíveis no log) foi testada só em simulação. Ainda não rodaram no notebook: o modo `AUTOMATICO`, a execução às 05:00 e a pergunta de atualizar a base de dados.
+- No notebook, a leitura da data do filtro, da hora do relatório e de parte das horas da lista falhou. Isso não muda quais pedidos são fechados (quem decide é o número), mas sem a data do filtro a automação não percebe um perfil com o mês errado.
 - Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21 e 22/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
 - Telas desconhecidas (por exemplo, abertura de caixa) fazem a automação esperar e, se não conseguir seguir, parar com registro no log.
-- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Na simulação, a versão 3.1 leva cerca de 13 s por pedido.
+- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). No `PASSO` de 22/12/2026, a automação levou 8 a 9 s por venda, mais uns 5 s entre uma e outra.
 - Se o perfil tiver gravado datas fixas em vez de Mês Atual, o relatório para de incluir o dia quando o mês virar. Nesse caso a automação para antes de imprimir e avisa.
 
 ## Créditos
