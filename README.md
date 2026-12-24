@@ -6,7 +6,7 @@ Automação em **AutoHotkey v2** que roda no notebook do caixa da farmácia e fa
 2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** cujo número saiu no relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
 3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que não estavam no relatório.
 
-Agendada de segunda a sexta às 05:00. Versão 3.2, de 22/12/2026.
+Agendada de segunda a sexta às 05:00. Versão 3.5, de 24/12/2026.
 
 ## Como funciona
 
@@ -93,6 +93,7 @@ Bloco `CONFIGURAÇÃO` no começo do `automacao-tray.ahk`:
 | `PDV_USUARIO` / `PDV_SENHA` | `340` / vazio | Login do PDV |
 | `CONFIRMAR_PDV_SE_RELATORIO_FALHAR` | `false` | Sem relatório, não mexe no PDV |
 | `LIMITAR_PELO_RELATORIO` | `true` | Só confirma os pedidos cujo número saiu no relatório; `false` confirma todos os TRAY da lista |
+| `ABRIR_CAIXA` | `true` | Se o PDV disser que não existe sessão de caixa aberta, abre com F11 e ENT; `false` para e avisa. No `ENSAIO` nunca abre |
 | `MAX_VENDAS` | `500` | Limite de vendas por execução |
 | `MAX_PULADOS_SEGUIDOS` | `5` | Para depois de tantos pedidos seguidos com erro ao abrir; o aviso de Código IBGE não conta |
 | `LEITURA_MS` | `500` | Intervalo entre leituras da tela no PDV (ms); 300 é mais rápido, 800 a 1000 se o notebook ficar lento |
@@ -128,6 +129,7 @@ Remover: `schtasks /delete /tn "Automacao Tray" /f`.
 - Lê o número e a hora de cada pedido em ampliações diferentes da tela até as leituras concordarem. Se não concordarem, pula o pedido e lista no resumo.
 - Aviso ao abrir o pedido (por exemplo, cidade sem código IBGE): aperta OK, pula o pedido e lista no resumo.
 - Só aperta OK em aviso que não tem outro botão. Pergunta que não conhece fica sem resposta, e a automação para.
+- "Não Existe Sessão de Caixa Aberta" (primeiro acesso do dia): dá OK, aperta F11 e confirma a Abertura de Caixa. Se o PDV recusar, para e mostra o motivo.
 - "Atualizar a Base de Dados do PDV?": responde Sim e espera. O aviso de produtos com problema de tributação que vem depois recebe só OK. "Deseja realmente fechar o PDV?": responde Não.
 - Nunca cancela venda, cupom ou orçamento, nunca usa F9 e nunca digita senha de supervisor.
 
@@ -139,11 +141,11 @@ O `.gitignore` deixa fora o log e a pasta `Resumos/`, que têm nomes de clientes
 
 ## Limitações conhecidas
 
-- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. A 3.2 (leitura de datas mais tolerante e texto das datas ilegíveis no log) foi testada só em simulação. Ainda não rodaram no notebook: o modo `AUTOMATICO`, a execução às 05:00 e a pergunta de atualizar a base de dados.
-- No notebook, a leitura da data do filtro, da hora do relatório e de parte das horas da lista falhou. Isso não muda quais pedidos são fechados (quem decide é o número), mas sem a data do filtro a automação não percebe um perfil com o mês errado.
+- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. A 3.5 comenta o código e corrige a contagem de tentativas quando a hora do pedido não é lida; foi testada só em simulação. Ainda não rodou no notebook a tarefa agendada das 05:00.
+- O OCR do Windows lê as datas do relatório, mas às vezes perde as horas. A 3.3 usa só o dia nesse caso; quem decide o que é fechado é o número do pedido.
 - Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21 e 22/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
 - Telas desconhecidas (por exemplo, abertura de caixa) fazem a automação esperar e, se não conseguir seguir, parar com registro no log.
-- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). No `PASSO` de 22/12/2026, a automação levou 8 a 9 s por venda, mais uns 5 s entre uma e outra.
+- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Em 24/12/2026, em `AUTOMATICO`, a automação levou uns 11 s por pedido (16 pedidos em menos de 3 minutos).
 - Se o perfil tiver gravado datas fixas em vez de Mês Atual, o relatório para de incluir o dia quando o mês virar. Nesse caso a automação para antes de imprimir e avisa.
 
 ## Créditos

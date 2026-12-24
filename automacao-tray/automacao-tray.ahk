@@ -4,7 +4,7 @@
 #Include %A_ScriptDir%\OCR.ahk
 ; =====================================================================
 ;  AUTOMAÇÃO TRAY  -  notebook do caixa (laptop-pnv34uuv, tela 1366x768)
-;  Versão 3.2, de 22/12/2026
+;  Versão 3.5, de 24/12/2026
 ;
 ;  PARTE 1  A7Pharma: abre, entra, gera o relatório "Análise de Orçamento"
 ;           com o perfil "Automacao Tray" (Status Confirmado, Depósito
@@ -47,9 +47,24 @@
 ;   No horário: notebook ligado na tomada, sem suspender, sessão do
 ;   Windows aberta e desbloqueada, A7Pharma e PDV FECHADOS, "Não
 ;   incomodar" ligado e ninguém usando o notebook até terminar.
+;
+;  COMO O ARQUIVO ESTÁ ORGANIZADO (procure pelo título com Ctrl+F)
+;   CONFIGURAÇÃO                a única parte para mexer no dia a dia
+;   medidas feitas no notebook  pontos e cores da tela; mudam se a tela mudar
+;   GERAL                       log, avisos, esperas, leitura da tela (OCR)
+;   JANELAS                     achar, trazer para a frente e clicar
+;   IMPRESSORA                  trocar a padrão, voltar e olhar a fila
+;   A7PHARMA                    PARTE 1: ParteRelatorio()
+;   PDV: ...                    PARTE 2: PartePDV(). EstadoPDV() diz a tela
+;   RESUMO                      a página gravada na pasta Resumos
+;   INÍCIO                      a ordem em que tudo roda, no fim do arquivo
+;
+;  NOMES: P_ = ponto da tela; R_ = ponto dentro de uma janela; COL_ = onde
+;  começa uma coluna da lista; COR_ = cor; hwnd e dlg = número da janela.
+;  Datas são guardadas como aaaammddhhmmss, para comparar com < e >.
 ; =====================================================================
 
-VERSAO := "3.2"
+VERSAO := "3.5"
 SetTitleMatchMode 2
 SendMode "Event"            ; teclas com pausa entre elas: o PDV é em Java e perde teclas rápidas demais
 SetKeyDelay 60, 40
@@ -73,6 +88,7 @@ PDV_SENHA   := ""                    ; senha desse usuário
 
 CONFIRMAR_PDV_SE_RELATORIO_FALHAR := false  ; false = sem relatório, não mexe no PDV
 LIMITAR_PELO_RELATORIO := true              ; true = só confirma os pedidos que saíram no relatório
+ABRIR_CAIXA := true                         ; true = se o caixa estiver fechado, abre com F11 (no ENSAIO nunca abre)
 MAX_VENDAS  := 500                          ; trava de segurança por execução
 MAX_PULADOS_SEGUIDOS := 5                   ; para se vários pedidos seguidos derem erro
                                             ; (o aviso de Código IBGE não conta)
@@ -132,6 +148,8 @@ IMPRESSORA_ANTERIOR := ""
 INICIO := A_Now
 HORA_CORTE := ""                         ; hora do relatório (aaaammddhhmmss)
 NO_RELATORIO := Map()                    ; números dos pedidos que saíram no relatório
+CAIXA_FECHADO := false                   ; true = o PDV disse que não existe sessão de caixa aberta
+ABERTURAS := 0                           ; quantas vezes já tentei abrir o caixa
 DATAS_ANOTADAS := 0                      ; quantas datas ilegíveis já foram para o log
 TEM_LISTA := false                       ; true = o CSV do relatório foi lido
 PERIODO_INI := ""                        ; começo do filtro "Data Hora" do relatório, lido da tela
@@ -160,15 +178,18 @@ AnotarLido(oque, t) {
     Anotar("Não entendi a data (" oque "). Li: " SubStr(StrReplace(StrReplace(t, "`r", ""), "`n", " "), 1, 200))
 }
 
+; Escreve uma linha no automacao-tray.log, com data e hora.
 Anotar(t) {
     FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " t "`n", LOG_ARQ, "UTF-8")
 }
 
+; Aviso que não para a execução: vai para o log e para o alto do resumo.
 Avisar(t) {
     AVISOS.Push(t)
     Anotar("AVISO: " t)
 }
 
+; Para a parte atual (relatório ou PDV). Quem recebe é Rodar(), que põe o motivo no resumo.
 Falha(t) {
     throw Error(t)
 }
@@ -190,6 +211,7 @@ Relogio() {
     return A_TickCount - PAUSADO_MS
 }
 
+; Chama fn() a cada "passo" ms até dar true ou acabar o tempo. Devolve se deu certo.
 Espera(fn, segundos, passo := 300) {
     fim := A_TickCount + segundos * 1000
     loop {
@@ -201,11 +223,13 @@ Espera(fn, segundos, passo := 300) {
     }
 }
 
+; Onde termina a área útil da tela, logo acima da barra de tarefas (720 no notebook).
 AreaUtilBaixo() {
     MonitorGetWorkArea(MonitorGetPrimary(), , , , &b)
     return b
 }
 
+; Tem essa cor num quadradinho em volta do ponto? "variacao" é a diferença de tom aceita.
 CorPerto(cx, cy, cor, raio, variacao) {
     try
         return PixelSearch(&px, &py, cx - raio, cy - raio, cx + raio, cy + raio, cor, variacao)
@@ -242,6 +266,7 @@ TextoDe(res) {
     return t
 }
 
+; Tira os acentos, para comparar texto lido pelo OCR.
 SemAcento(t) {
     static de := "áàâãäéèêëíìîïóòôõöúùûüçÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ"
     static pa := "aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOOUUUUC"
@@ -267,6 +292,7 @@ ComoNumero(t) {
     return t
 }
 
+; Só os dígitos do texto, já com as letras confundidas trocadas (O vira 0, l vira 1...).
 SoDigitos(t) {
     return RegExReplace(ComoNumero(t), "\D")
 }
@@ -290,6 +316,21 @@ LerDatas(t) {
     return achadas
 }
 
+; só os dias do texto: "01/12/2026" -> "20261201". O OCR do Windows às vezes some com as horas
+LerDias(t) {
+    achados := []
+    t := ComoNumero(t)
+    p := 1
+    while RegExMatch(t, "([0-3]\d)\D([01]\d)\D(20\d\d)", &m, p) {
+        q := m[3] m[2] m[1]
+        if IsTime(q)
+            achados.Push(q)
+        p := m.Pos + m.Len
+    }
+    return achados
+}
+
+; Primeira data com hora do texto, como aaaammddhhmmss. "" = não deu para ler.
 LerDataHora(t) {
     d := LerDatas(t)
     if d.Length
@@ -301,6 +342,7 @@ LerDataHora(t) {
     return (SubStr(q, 1, 2) = "20" && IsTime(q)) ? q : ""
 }
 
+; "20261224004557" -> "24/12/2026 00:45:57"; "" vira "?".
 DataBonita(q) {
     return q = "" ? "?" : FormatTime(q, "dd/MM/yyyy HH:mm:ss")
 }
@@ -327,6 +369,7 @@ JanelaDe(titulo, prog) {
     return 0
 }
 
+; Espera uma janela aparecer. Devolve o número dela (hwnd) ou 0 se o tempo acabar.
 EsperarJanela(titulo, prog, segundos) {
     fim := A_TickCount + segundos * 1000
     loop {
@@ -352,6 +395,7 @@ DialogoPDV() {
     return 0
 }
 
+; As duas janelas são do mesmo programa em execução?
 MesmoPrograma(a, b) {
     try
         return WinGetPID(a) = WinGetPID(b)
@@ -359,6 +403,8 @@ MesmoPrograma(a, b) {
         return false
 }
 
+; Posição e tamanho da parte visível da janela. O WinGetPos soma uma borda invisível do Windows, que
+; desloca os cliques; por isso pergunta primeiro ao DWM.
 VisivelPos(hwnd, &x := 0, &y := 0, &larg := 0, &alt := 0) {
     rect := Buffer(16, 0)
     if !DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", 9, "Ptr", rect, "UInt", 16) {
@@ -369,6 +415,7 @@ VisivelPos(hwnd, &x := 0, &y := 0, &larg := 0, &alt := 0) {
     WinGetPos(&x, &y, &larg, &alt, hwnd)
 }
 
+; Maximiza na tela principal. Todas as posições foram medidas com a janela maximizada.
 Maximizar(hwnd) {
     WinGetPos(&x, &y, , , hwnd)
     if WinGetMinMax(hwnd) != 1 || x < -20 || y < -20 || x > 100 || y > 100 {
@@ -429,6 +476,7 @@ ClicarEm(hwnd, x, y) {
     return false
 }
 
+; Clica num ponto contado a partir do canto da janela (as posições R_...), esteja ela onde estiver.
 ClicarNaJanela(hwnd, rel) {
     VisivelPos(hwnd, &x, &y)
     if !ClicarEm(hwnd, x + rel[1], y + rel[2])
@@ -436,6 +484,7 @@ ClicarNaJanela(hwnd, rel) {
 }
 
 ; ============================ IMPRESSORA =============================
+; Nome da impressora padrão do Windows. "" = não tem.
 ImpressoraPadrao() {
     tam := 0
     DllCall("winspool.drv\GetDefaultPrinterW", "Ptr", 0, "UInt*", &tam)
@@ -447,10 +496,12 @@ ImpressoraPadrao() {
     return StrGet(buf, "UTF-16")
 }
 
+; Troca a impressora padrão do Windows. O A7Pharma imprime sempre na padrão.
 DefinirImpressora(nome) {
     return DllCall("winspool.drv\SetDefaultPrinterW", "Str", nome)
 }
 
+; Volta a impressora padrão que estava antes. Também roda se o script for fechado no meio (OnExit).
 RestaurarImpressora() {
     global IMPRESSORA_ANTERIOR
     if IMPRESSORA_ANTERIOR != "" && IMPRESSORA_ANTERIOR != IMPRESSORA {
@@ -483,14 +534,17 @@ ConferirFila() {
 }
 
 ; ============================= A7PHARMA ==============================
+; O menu do A7Pharma está aberto? Olha o fundo branco e a borda azul dele.
 MenuA7Aberto() {
     return CorPerto(175, 330, 0xFFFFFF, 3, 6) && CorPerto(200, 330, 0x0D2D76, 3, 30)
 }
 
+; A folha branca do relatório já apareceu?
 RelatorioPronto() {
     return !MenuA7Aberto() && CorPerto(300, 300, 0xFFFFFF, 8, 3)
 }
 
+; Digita usuário e senha numa janela de login do A7Pharma e aperta Enter.
 PreencherLogin(hwnd, posUsuario, posSenha, usuario, senha) {
     WinActivate(hwnd)
     Sleep 700
@@ -503,6 +557,7 @@ PreencherLogin(hwnd, posUsuario, posSenha, usuario, senha) {
     Send("{Enter}")
 }
 
+; Se o A7Pharma estiver em "Bloqueio por Inatividade", entra de novo com o mesmo usuário.
 DesbloquearA7() {
     h := JanelaDe("Bloqueio por Inatividade", "A7")
     if !h
@@ -515,6 +570,7 @@ DesbloquearA7() {
     Sleep 1500
 }
 
+; Fecha as janelas de comunicado que o A7Pharma abre depois do login (até 5).
 FecharComunicadosA7() {
     loop 5 {
         h := JanelaDe("Informação de Comunicado", "A7")
@@ -525,6 +581,7 @@ FecharComunicadosA7() {
     }
 }
 
+; Clica na janela principal do A7Pharma, tirando antes o que estiver na frente (bloqueio, comunicado).
 ClicarA7(p) {
     DesbloquearA7()
     FecharComunicadosA7()
@@ -532,6 +589,7 @@ ClicarA7(p) {
         Falha("Não consegui clicar no A7Pharma (tem outra janela na frente dele?).")
 }
 
+; O nome do perfil aparece na tela do relatório?
 PerfilCarregado() {
     return Tem(SemAcento(TextoDe(LerTela(95, 150, 260, 20, 3))), StrSplit(PERFIL, " ")[1])
 }
@@ -554,9 +612,15 @@ LeituraFirme(ler, iguais) {
 LerFiltroData(escala) {
     t := TextoDe(LerTela(153, 84, 142, 58, escala))
     d := LerDatas(t)
-    return d.Length = 2 ? d[1] " " d[2] : Tem(t, "Nenhum") ? "sem filtro" : ""
+    if d.Length = 2
+        return d[1] " " d[2]
+    d := LerDias(t)
+    if d.Length = 2                      ; sem as horas, vale o dia inteiro
+        return d[1] "000000 " d[2] "235959"
+    return Tem(t, "Nenhum") ? "sem filtro" : ""
 }
 
+; O período do filtro inclui agora?
 IncluiHoje(filtro) {
     return filtro = "sem filtro" || (SubStr(filtro, 1, 14) <= A_Now && SubStr(filtro, 16, 14) >= A_Now)
 }
@@ -567,6 +631,16 @@ LerPeriodo() {
     filtro := LeituraFirme(LerFiltroData, 2)
     if filtro != "" && !IncluiHoje(filtro)
         filtro := LeituraFirme(LerFiltroData, 4)      ; antes de parar tudo, tem que ter certeza
+    if filtro = "" {
+        ; as ampliações não concordam (uma lê 2026, outra 2028): vale a que inclui hoje
+        for escala in [2, 3, 4] {
+            lido := LerFiltroData(escala)
+            if lido != "" && IncluiHoje(lido) {
+                filtro := lido
+                break
+            }
+        }
+    }
     if filtro = "" {
         AnotarLido("filtro de data", TextoDe(LerTela(153, 84, 142, 58, 2)) " | " TextoDe(LerTela(153, 84, 142, 58, 3)))
         PERIODO_INI := FormatTime(A_Now, "yyyyMM") "01000000"
@@ -582,13 +656,21 @@ LerPeriodo() {
         Falha("O filtro de data do perfil '" PERFIL "' vai de " periodo " e não inclui hoje. Ajuste a data no perfil. Nada foi impresso.")
 }
 
+; A janela de impressão está com a impressora da configuração? Compara a primeira palavra do nome.
 ImpressoraCerta(h) {
     VisivelPos(h, &x, &y)
     return Tem(TextoDe(LerTela(x + 100, y + 84, 195, 24, 2)), StrSplit(IMPRESSORA, " ")[1])
 }
 
+; Data e hora da linha "Impressão:" no alto do relatório.
 LerHoraImpressa(escala) {
     return LerDataHora(TextoDe(LerTela(980, 402, 370, 26, escala)))
+}
+
+; só o dia impresso no relatório, para quando a hora não sai
+LerDiaImpresso(escala) {
+    d := LerDias(TextoDe(LerTela(980, 402, 370, 26, escala)))
+    return d.Length = 1 ? d[1] : ""
 }
 
 ; confere a hora impressa no relatório e acerta o horário de corte
@@ -597,6 +679,14 @@ ConferirHoraRelatorio(tinhaOutro) {
     impresso := LeituraFirme(LerHoraImpressa, 2)
     if impresso != "" && Abs(DateDiff(impresso, HORA_CORTE, "Minutes")) > 10
         impresso := LeituraFirme(LerHoraImpressa, 4)  ; antes de parar tudo, tem que ter certeza
+    if impresso = "" && !tinhaOutro {
+        ; sem outro relatório aberto antes, basta o dia: é o que acabou de ser gerado
+        dia := LeituraFirme(LerDiaImpresso, 2)
+        if dia = SubStr(HORA_CORTE, 1, 8) || dia = SubStr(A_Now, 1, 8) {
+            Anotar("Relatório gerado (só li o dia impresso; corte para o PDV: " DataBonita(HORA_CORTE) ")")
+            return
+        }
+    }
     if impresso = "" {
         AnotarLido("hora do relatório", TextoDe(LerTela(980, 402, 370, 26, 2)) " | " TextoDe(LerTela(980, 402, 370, 26, 3)))
         if tinhaOutro
@@ -609,6 +699,8 @@ ConferirHoraRelatorio(tinhaOutro) {
     Anotar("Relatório gerado (corte para o PDV: " DataBonita(HORA_CORTE) ")")
 }
 
+; PARTE 1 inteira: abre e entra no A7Pharma, gera o relatório com o perfil, salva o CSV e imprime.
+; Qualquer problema aqui chama Falha(), e sem relatório o PDV não é mexido.
 ParteRelatorio() {
     global A7_HWND, IMPRESSORA_ANTERIOR, HORA_CORTE
     if A7_SENHA = ""
@@ -766,11 +858,13 @@ SalvarPedidos() {
         Avisar("O relatório não tem nenhum pedido do site.")
 }
 
+; A janela Salvar está com o tipo CSV escolhido?
 TipoCsv(h) {
     VisivelPos(h, &x, &y)
     return Tem(TextoDe(LerTela(x + 120, y + 284, 340, 24, 3)), "CSV")
 }
 
+; Abre a janela de impressão, confere a impressora e imprime. No ENSAIO, cancela nessa janela.
 Imprimir() {
     ClicarA7(P_ICONE_IMPR)
     h := EsperarJanela("Imprimir", "A7", 20)
@@ -817,6 +911,7 @@ NoMenuPDV() {
     return CorPerto(PDV_ICONE[1], PDV_ICONE[2], COR_ROXO, 10, 35)
 }
 
+; A faixa azul do alto só existe na lista "Abrir Orçamento" e em "Comunicados".
 FaixaAzul() {
     return CorPerto(468, 51, COR_FAIXA, 6, 15)
 }
@@ -830,6 +925,9 @@ LogadoPDV() {
         return false
 }
 
+; Em que tela o PDV está? É a função central da parte 2: todo o resto decide a partir dela.
+; Devolve MENU, LISTA, CONSUMIDOR, VENDA, FECHAMENTO, PROCESSANDO, FINALIZADA, ABERTURA, COMUNICADOS
+; ou OUTRO (trocando de tela). Se tiver uma janela por cima, devolve o que EstadoDialogo() disser.
 EstadoPDV(&texto := "", &dlg := 0, &res := "") {
     texto := "", res := ""
     dlg := DialogoPDV()
@@ -864,6 +962,8 @@ TelaPeloTexto(t) {
     }
     if Tem(t, "processando", "favor aguarde")
         return "PROCESSANDO"
+    if Tem(t, "Inicia Sess", "Caixa do Usu", "Data e Hora Inicial")
+        return "ABERTURA"
     if Tem(t, "Finalizada", "Saldo de Cred")
         return "FINALIZADA"
     ; só o título "Fechamento da Venda" não basta: ele também está na tela Venda Finalizada
@@ -876,6 +976,8 @@ TelaPeloTexto(t) {
     return "OUTRO"
 }
 
+; Que janela está por cima do PDV? LOGIN, COMUNICADO, FECHAR_PDV, ATUALIZAR_BANCO, SEM_PEDIDOS,
+; PROCESSANDO, AVISO (só tem OK) ou PERGUNTA (tem escolha e eu não conheço: não respondo).
 EstadoDialogo(dlg, &texto, &res) {
     try {
         titulo := WinGetTitle(dlg)
@@ -975,6 +1077,7 @@ ClicarBotao(dlg, nome) {
     return false
 }
 
+; "Deseja realmente fechar o PDV?" vem com Sim marcado: clica em Não.
 ResponderNaoFechar(dlg) {
     Anotar("Apareceu 'Deseja realmente fechar o PDV?': respondendo Não.")
     if !ClicarBotao(dlg, "Nao")
@@ -1014,6 +1117,8 @@ GarantirJanelaPDV() {
     return true
 }
 
+; Faz o login no PDV. dlg = a janela de login, ou 0 para abrir com Ctrl+L. No máximo duas tentativas
+; de digitar a senha por execução, para não bloquear o usuário.
 LoginPDV(dlg) {
     static vezes := 0
     if PDV_SENHA = ""
@@ -1059,8 +1164,38 @@ LoginPDV(dlg) {
     Sleep 3000                           ; os comunicados abrem logo depois do login
 }
 
+; Na tela "Abertura de Caixa": confirma com Enter. No ENSAIO não abre, porque é uma operação de verdade
+AbrirCaixa() {
+    global CAIXA_FECHADO, ABERTURAS
+    if MODO = "ENSAIO" || !ABRIR_CAIXA
+        Falha("O caixa do PDV está fechado e " (MODO = "ENSAIO" ? "o ENSAIO não abre o caixa" : "ABRIR_CAIXA está desligado")
+            . ". Abra à mão (F11 Abertura de Caixa, ENT Ok) e rode de novo.")
+    ABERTURAS += 1
+    if ABERTURAS > 2
+        Falha("Não consegui abrir o caixa do PDV (F11). Abra à mão e rode de novo.")
+    if EstadoPDV() != "ABERTURA" {
+        Confirma("O caixa está fechado. Vou apertar F11 (Abertura de Caixa).")
+        if !TeclaPDV("{F11}")
+            return
+        fim := A_TickCount + 15000
+        while (st := EstadoPDV(&texto, &dlg)) != "ABERTURA" {
+            if st = "AVISO" || st = "PERGUNTA"
+                Falha("O PDV não deixou abrir o caixa: " TextoAviso(texto) ". Resolva à mão e rode de novo.")
+            if A_TickCount > fim
+                return                   ; a tecla pode ter se perdido: tenta mais uma vez
+            Sleep 400
+        }
+    }
+    Confirma("Vou confirmar a Abertura de Caixa (ENT Ok).")
+    if !TeclaPDV("{Enter}") || !EsperarMudar("ABERTURA", 20)
+        return
+    CAIXA_FECHADO := false
+    Anotar("Caixa aberto no PDV (F11).")
+}
+
 ; leva o PDV até a tela inicial (a das teclas F1, F2...), logado e sem nada por cima
 ChegarNoMenuPDV(minutos := 3) {
+    global CAIXA_FECHADO
     fim := Relogio() + minutos * 60000
     voltas := 0, avisosFechados := 0, perguntaDesde := 0
     while Relogio() < fim {
@@ -1074,9 +1209,17 @@ ChegarNoMenuPDV(minutos := 3) {
             perguntaDesde := 0
         switch st {
             case "MENU":
-                if Espera(LogadoPDV, 3)
+                if !Espera(LogadoPDV, 3)
+                    LoginPDV(0)
+                else if CAIXA_FECHADO
+                    AbrirCaixa()
+                else
                     return
-                LoginPDV(0)
+            case "ABERTURA":
+                if CAIXA_FECHADO
+                    AbrirCaixa()
+                else if TeclaPDV("{Esc}")    ; alguém deixou o PDV nessa tela
+                    EsperarMudar(st, 6)
             case "LOGIN":
                 LoginPDV(dlg)
             case "ATUALIZAR_BANCO":
@@ -1086,6 +1229,8 @@ ChegarNoMenuPDV(minutos := 3) {
                 ResponderNaoFechar(dlg)
             case "AVISO", "SEM_PEDIDOS":
                 Anotar("Fechando aviso do PDV: " TextoAviso(texto))
+                if Tem(SemAcento(texto), "Sessao de Caixa", "Caixa Aberta")
+                    CAIXA_FECHADO := true
                 avisosFechados += 1
                 if avisosFechados > 6
                     Falha("O PDV não para de mostrar este aviso: " TextoAviso(texto))
@@ -1122,12 +1267,13 @@ ChegarNoMenuPDV(minutos := 3) {
 ; ========================= PDV: LER A LISTA ==========================
 ; F2 na tela inicial. Devolve "LISTA" ou "VAZIA" (não há mais nenhum orçamento)
 AbrirListaPDV() {
-    loop 3 {
+    global CAIXA_FECHADO
+    loop 4 {
         ChegarNoMenuPDV()
         Confirma("Vou apertar F2 (Abrir Orçamento).")
         if !TeclaPDV("{F2}")
             continue
-        fim := A_TickCount + 25000
+        fim := A_TickCount + 25000, olhar := A_TickCount + 4000
         while A_TickCount < fim {
             Sleep 150
             if DialogoPDV() {
@@ -1140,6 +1286,13 @@ AbrirListaPDV() {
                     break                ; outro aviso: ChegarNoMenuPDV cuida dele
             } else if FaixaAzul()
                 return "LISTA"
+            else if A_TickCount > olhar {
+                if EstadoPDV() = "ABERTURA" {
+                    CAIXA_FECHADO := true ; o F2 levou para a Abertura de Caixa
+                    break
+                }
+                olhar := A_TickCount + 4000
+            }
         }
     }
     Falha("A lista de orçamentos do PDV não abriu.")
@@ -1153,6 +1306,7 @@ Rolagem() {
     return CorPerto(BARRA_X, b - 131, COR_BARRA, 1, 10) ? "FIM" : "MEIO"
 }
 
+; Rola a lista 5 passos para baixo.
 RolarLista() {
     if Focar(PDV_HWND) {
         MouseMove(CLIQUE_LINHA_X, LINHA1_Y + 220)
@@ -1162,6 +1316,7 @@ RolarLista() {
     Sleep 600
 }
 
+; Tem cara de número de pedido (E0 e mais 8 dígitos)?
 IdentOk(id) {
     return RegExMatch(id, "^E0\d{8}$") > 0
 }
@@ -1378,6 +1533,16 @@ LadoDaHora(quando) {
     return quando > Corte() ? "DEPOIS" : "AGORA"
 }
 
+; Um número muito longe de todos os do relatório é dígito trocado na leitura (E000113139 lido E000013139)
+NumeroPossivel(id) {
+    if !NO_RELATORIO.Count
+        return true
+    for p in NO_RELATORIO
+        if Abs(Integer(SubStr(p, 2)) - Integer(SubStr(id, 2))) <= 20000
+            return true
+    return false
+}
+
 ; O pedido saiu no relatório? "" = não deu para ler o número com certeza, ou ele diz que está
 ; no relatório mas a hora é de bem depois (número lido errado)
 LadoDoNumero(numero, hora) {
@@ -1400,7 +1565,7 @@ ConferirLinha(L) {
         N := Leitura(L, escala)
         if !IsObject(N)
             continue
-        if IdentOk(N.id)
+        if IdentOk(N.id) && NumeroPossivel(N.id)
             numeros[N.id] := numeros.Get(N.id, 0) + 1
         if N.quando != "" {
             horas[N.quando] := horas.Get(N.quando, 0) + 1
@@ -1457,6 +1622,7 @@ MesmoPedido(a, b) {
     return false
 }
 
+; Procura na lista o mesmo pedido da linha L. "" = não está.
 AcharEm(lista, L) {
     for p in lista
         if MesmoPedido(p, L)
@@ -1471,6 +1637,7 @@ Adiar(a) {
         lista.Push(a.linha)
 }
 
+; Põe o pedido em "Puladas – fazer à mão", com o motivo.
 Pular(ped, motivo) {
     PULADOS.Push({id: ped.id, numeroCerto: ped.numeroCerto, quando: ped.quando, valor: ped.valor, motivo: motivo, texto: ped.texto})
     Anotar("PULADO (fazer à mão): " ped.id " - " motivo)
@@ -1579,6 +1746,7 @@ MarcarQuemSaiu() {
             f.saiu := "sim"
 }
 
+; Hora do relatório ou, se ele não foi gerado, a do início da execução.
 Corte() {
     return HORA_CORTE != "" ? HORA_CORTE : INICIO
 }
@@ -1638,6 +1806,7 @@ TotaisDaVenda() {
     return RegExReplace(TextoDe(LerTela(690, 600, 666, 96)), "[^\d,]")
 }
 
+; Aparece TRAY na tela? Aceita uma letra trocada na leitura.
 TemTray(res) {
     for p in res.Words {
         t := StrUpper(SemAcento(Trim(p.Text, " .,:;|")))
@@ -1647,6 +1816,7 @@ TemTray(res) {
     return false
 }
 
+; Nome do cliente na tela "Dados do Consumidor". Só serve para o resumo.
 NomeDoCliente(res) {
     nome := ""
     for p in res.Words
@@ -1669,6 +1839,7 @@ FinalizarVenda(ped) {
         if novo != "OUTRO" && novo != st {
             st := novo, desde := Relogio()
         }
+        ; duas travas: 2 min na mesma tela ou 10 min na mesma venda
         parado := Relogio() - Max(desde, acao)      ; ms sem nada mudar desde a última tecla
         if parado > 120000 || Relogio() - inicioVenda > 600000
             Falha("O pedido " ped.id " parou na tela " st " do PDV e não andou mais. Confira esse pedido no PDV.")
@@ -1766,6 +1937,7 @@ FinalizarVenda(ped) {
     }
 }
 
+; Guarda a venda fechada (ou parada no meio) para o resumo e anota o tempo dela.
 Registrar(ped, ms) {
     global TEMPO_VENDAS
     TEMPO_VENDAS += ms
@@ -1774,6 +1946,8 @@ Registrar(ped, ms) {
         . " em " Round(ms / 1000) " s")
 }
 
+; Ficha de um pedido que vai ser fechado, feita a partir da linha lida. saiu: "" = ainda não sei,
+; "sim" = saiu da lista do PDV, "nao" = foi fechado e continua lá.
 NovoPedido(L) {
     return {y: L.y, id: L.id, numeroCerto: L.numeroCerto, quando: L.quando, valor: L.valor, texto: L.texto, cliente: "", hora: "", emVenda: false, finalizada: false, saiu: "", visto: false, vezesNaLista: 0}
 }
@@ -1792,6 +1966,11 @@ EntrarNoPDV() {
             . (HORA_CORTE = "" ? " (relatório não gerado: usei o início da execução)" : " (hora do relatório)"))
 }
 
+; PARTE 2 inteira. Cada volta: abre a lista (F2), confere que o último fechado saiu, pega o próximo
+; pedido do relatório, abre e fecha a venda. Os três tipos de erro:
+;   PularPedido   o PDV recusou este pedido: fica para fazer à mão;
+;   TentarDeNovo  não abriu: tenta mais uma vez e depois pula;
+;   outro erro    a venda pode ter ficado aberta: para tudo.
 PartePDV() {
     global LISTA_COMPLETA, DEPOIS, FORA
     EntrarNoPDV()
@@ -1837,8 +2016,9 @@ PartePDV() {
             Pular(ped, e.Message)
             seguidos += InStr(e.Message, "IBGE") ? 0 : 1
         } catch TentarDeNovo as e {
-            vez := tentativas.Get(ped.quando, 0) + 1
-            tentativas[ped.quando] := vez
+            qual := ped.numeroCerto ? ped.id : ped.texto   ; a hora nem sempre é lida: conta pelo número
+            vez := tentativas.Get(qual, 0) + 1
+            tentativas[qual] := vez
             Anotar("Pedido " ped.id ": " e.Message " (tentativa " vez ").")
             if vez >= 2 {
                 Pular(ped, "tentei duas vezes: " e.Message)
@@ -1914,6 +2094,7 @@ ConferirPapel() {
 }
 
 ; ============================== RESUMO ===============================
+; Troca os sinais que quebrariam a página do resumo (&, <, >, aspas).
 Esc(t) {
     return StrReplace(StrReplace(StrReplace(StrReplace(t, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), '"', "&quot;")
 }
@@ -1943,6 +2124,7 @@ Confirmada(f) {
     return MODO = "ENSAIO" || (f.saiu != "nao" && (f.finalizada || f.saiu = "sim"))
 }
 
+; Monta a página do resumo e grava na pasta Resumos. Devolve o caminho do arquivo.
 GerarResumo(okRelatorio) {
     DirCreate(PASTA_RESUMOS)
     ensaio := MODO = "ENSAIO"
@@ -2014,6 +2196,7 @@ GerarResumo(okRelatorio) {
 }
 
 ; ============================== INÍCIO ===============================
+; Roda uma parte e segura o erro dela: anota, põe no resumo e devolve false, sem derrubar o script.
 Rodar(fn, nome) {
     try {
         fn()
@@ -2025,6 +2208,7 @@ Rodar(fn, nome) {
     }
 }
 
+; Confere o MODO, acorda a tela e confere se ela é a mesma em que as posições foram medidas.
 Preparar() {
     if MODO != "ENSAIO" && MODO != "PASSO" && MODO != "AUTOMATICO"
         Falha('MODO tem que ser "ENSAIO", "PASSO" ou "AUTOMATICO".')
@@ -2039,6 +2223,7 @@ Preparar() {
             . ". As posições foram medidas em 1366x768 a 100%, com a barra em 720.")
 }
 
+; A ordem das partes. O PDV só começa se o relatório saiu: a venda fechada some do relatório
 Anotar("==== início (" MODO ", versão " VERSAO ") ====")
 okInicio := Rodar(Preparar, "Início")
 okRelatorio := okInicio && Rodar(ParteRelatorio, "Relatório")
