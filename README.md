@@ -6,7 +6,7 @@ Automação em **AutoHotkey v2** que roda no notebook do caixa da farmácia e fa
 2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** cujo número saiu no relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
 3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que não estavam no relatório.
 
-Agendada de segunda a sexta às 05:00. Versão 3.5, de 24/12/2026.
+Agendada de segunda a sexta às 05:00. Versão 3.7, de 28/12/2026.
 
 ## Como funciona
 
@@ -130,7 +130,7 @@ Remover: `schtasks /delete /tn "Automacao Tray" /f`.
 - Aviso ao abrir o pedido (por exemplo, cidade sem código IBGE): aperta OK, pula o pedido e lista no resumo.
 - Só aperta OK em aviso que não tem outro botão. Pergunta que não conhece fica sem resposta, e a automação para.
 - "Não Existe Sessão de Caixa Aberta" (primeiro acesso do dia): dá OK, aperta F11 e confirma a Abertura de Caixa. Se o PDV recusar, para e mostra o motivo.
-- "Atualizar a Base de Dados do PDV?": responde Sim e espera. O aviso de produtos com problema de tributação que vem depois recebe só OK. "Deseja realmente fechar o PDV?": responde Não.
+- "Atualizar a Base de Dados do PDV?": responde Sim e espera. O aviso de produtos com problema de tributação que vem depois recebe só OK. "Deseja realmente fechar o PDV?": responde Não. Se uma janela do PDV ficar escondida atrás dele, o script traz para a frente antes de ler.
 - Nunca cancela venda, cupom ou orçamento, nunca usa F9 e nunca digita senha de supervisor.
 
 ## Senhas
@@ -141,11 +141,11 @@ O `.gitignore` deixa fora o log e a pasta `Resumos/`, que têm nomes de clientes
 
 ## Limitações conhecidas
 
-- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. A 3.5 comenta o código e corrige a contagem de tentativas quando a hora do pedido não é lida; foi testada só em simulação. Ainda não rodou no notebook a tarefa agendada das 05:00.
+- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. Em 28/12/2026 a 3.5 fechou 114 dos 115 pedidos do relatório em `AUTOMATICO` (1 pulado por cidade sem código IBGE). No mesmo dia, um `ENSAIO` parou na primeira abertura do PDV: a pergunta da base de dados abriu enquanto o script maximizava o PDV e ficou escondida atrás dele. A 3.7 corrige isso e foi testada só em simulação. Ainda não rodou no notebook a tarefa agendada das 05:00.
 - O OCR do Windows lê as datas do relatório, mas às vezes perde as horas. A 3.3 usa só o dia nesse caso; quem decide o que é fechado é o número do pedido.
 - Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21 e 22/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
 - Telas desconhecidas (por exemplo, abertura de caixa) fazem a automação esperar e, se não conseguir seguir, parar com registro no log.
-- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Em 24/12/2026, em `AUTOMATICO`, a automação levou uns 11 s por pedido (16 pedidos em menos de 3 minutos).
+- Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Em 28/12/2026, em `AUTOMATICO`, a automação levou 9,7 s por pedido (114 vendas em 18 min).
 - Se o perfil tiver gravado datas fixas em vez de Mês Atual, o relatório para de incluir o dia quando o mês virar. Nesse caso a automação para antes de imprimir e avisa.
 
 ## Créditos
