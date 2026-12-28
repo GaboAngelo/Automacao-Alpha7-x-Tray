@@ -2,11 +2,11 @@
 
 Automação em **AutoHotkey v2** que roda no notebook do caixa da farmácia e faz, sem ninguém mexer:
 
-1. **Relatório (A7Pharma):** gera o relatório *Análise de Orçamento* com o perfil `Automacao Tray` (Status Confirmado, Depósito Central, Mês Atual), salva a lista de pedidos dele em CSV e imprime na Epson.
+1. **Relatório (A7Pharma):** gera o relatório *Análise de Orçamento* com o perfil `Automacao Tray` (Status Confirmado, Depósito Central, Mês Atual), salva a lista de pedidos dele em CSV e imprime na Epson. Em seguida imprime a lista de itens: quanto saiu de cada produto, somando todos os pedidos.
 2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** cujo número saiu no relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
 3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que não estavam no relatório.
 
-Agendada de segunda a sexta às 05:00. Versão 3.7, de 28/12/2026.
+Agendada de segunda a sexta às 05:00. Versão 3.9, de 28/12/2026.
 
 ## Como funciona
 
@@ -117,6 +117,7 @@ Remover: `schtasks /delete /tn "Automacao Tray" /f`.
 | Arquivo | Conteúdo |
 | --- | --- |
 | `Resumos/Resumo Tray AAAA-MM-DD HHMM.html` | Um por execução (no ensaio, com ENSAIO no nome): avisos, hora do relatório, totais, tempo médio por venda e as partes Vendas confirmadas, Conferir à mão, Puladas, Não estavam no relatório e Fora do período do relatório |
+| `Resumos/Itens Tray AAAA-MM-DD HHMM.html` | Quanto saiu de cada produto, somando todos os pedidos do relatório (pelo código de barras). Sai impressa logo depois do relatório, menos no `ENSAIO`, e tem link no resumo. Linha sem código de barras, como a taxa de entrega, aparece fora da soma |
 | `Resumos/Relatorio Tray AAAA-MM-DD HHMM.csv` | Itens do relatório impresso, com o número de cada pedido; é a lista que limita o que pode ser fechado |
 | `automacao-tray.log` | Cada passo com data e hora; se a automação parar, a linha `PAROU` diz o motivo |
 
@@ -141,7 +142,7 @@ O `.gitignore` deixa fora o log e a pasta `Resumos/`, que têm nomes de clientes
 
 ## Limitações conhecidas
 
-- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. Em 28/12/2026 a 3.5 fechou 114 dos 115 pedidos do relatório em `AUTOMATICO` (1 pulado por cidade sem código IBGE). No mesmo dia, um `ENSAIO` parou na primeira abertura do PDV: a pergunta da base de dados abriu enquanto o script maximizava o PDV e ficou escondida atrás dele. A 3.7 corrige isso e foi testada só em simulação. Ainda não rodou no notebook a tarefa agendada das 05:00.
+- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. Em 28/12/2026 a 3.5 fechou 114 dos 115 pedidos do relatório em `AUTOMATICO` (1 pulado por cidade sem código IBGE). No mesmo dia, um `ENSAIO` parou na primeira abertura do PDV: a pergunta da base de dados abriu enquanto o script maximizava o PDV e ficou escondida atrás dele. A 3.7 corrige isso, a 3.8 cria a lista de itens e a 3.9 imprime a lista. As três passaram na simulação, e essas partes também no AutoHotkey 2.0.18 real, com janelas e impressora virtuais. Ainda não rodaram no notebook a 3.9 e a tarefa agendada das 05:00.
 - O OCR do Windows lê as datas do relatório, mas às vezes perde as horas. A 3.3 usa só o dia nesse caso; quem decide o que é fechado é o número do pedido.
 - Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21 e 22/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
 - Telas desconhecidas (por exemplo, abertura de caixa) fazem a automação esperar e, se não conseguir seguir, parar com registro no log.
