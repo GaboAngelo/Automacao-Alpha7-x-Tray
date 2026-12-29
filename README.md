@@ -2,11 +2,11 @@
 
 Automação em **AutoHotkey v2** que roda no notebook do caixa da farmácia e faz, sem ninguém mexer:
 
-1. **Relatório (A7Pharma):** gera o relatório *Análise de Orçamento* com o perfil `Automacao Tray` (Status Confirmado, Depósito Central, Mês Atual), salva a lista de pedidos dele em CSV e imprime na Epson. Em seguida imprime a lista de itens: quanto saiu de cada produto, somando todos os pedidos.
-2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY** cujo número saiu no relatório. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
-3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que não estavam no relatório.
+1. **Relatório (A7Pharma):** gera o relatório *Análise de Orçamento* com o perfil `Automacao Tray` (Status Confirmado, Depósito Central, Mês Atual), salva a lista de pedidos dele em CSV e imprime na Epson.
+2. **Confirmação (PDV - NF-e):** fecha uma a uma as vendas com Forma Pgto **TRAY**. Se o relatório tem a coluna Identificação, só as dos pedidos que saíram nele; sem essa coluna, as que já estavam na lista do PDV quando ela foi aberta. Não compara preço: cada venda é fechada uma vez só, e a prova de que fechou certo é o pedido sair da lista.
+3. **Resumo:** grava uma página com as vendas confirmadas, o que precisa ser conferido ou feito à mão e os pedidos que ficaram na lista.
 
-Agendada de segunda a sexta às 05:00. Versão 3.9, de 28/12/2026.
+Agendada de segunda a sexta às 05:00. Versão 3.7.1, de 28/12/2026.
 
 ## Como funciona
 
@@ -42,7 +42,7 @@ flowchart TD
 | Programa | [AutoHotkey v2](https://www.autohotkey.com/v2/) |
 | A7Pharma | `C:\Alpha7\A7Pharma\A7Pharma.exe`, com usuário que acessa o relatório |
 | PDV | `C:\Alpha7\A7Pharma-PDV\A7Pharma-PDV.exe`, com usuário do caixa |
-| Perfil do relatório | Perfil público `Automacao Tray` no A7Pharma: Status = Confirmado, Unidade de Negócio = Depósito Central, Data Hora = Mês Atual |
+| Perfil do relatório | Perfil público `Automacao Tray` no A7Pharma: Status = Confirmado, Unidade de Negócio = Depósito Central, Data Hora = Mês Atual. Colunas em uso: Cód. Barras, Embalagem e Itens (uma linha por produto, com o total). Com a coluna Identificação, a automação volta a conferir o número de cada pedido |
 | Impressora | `EPSON L3150 Series` (configurável) |
 
 ## Arquivos
@@ -92,7 +92,7 @@ Bloco `CONFIGURAÇÃO` no começo do `automacao-tray.ahk`:
 | `PDV_EXE` | `C:\Alpha7\A7Pharma-PDV\A7Pharma-PDV.exe` | Caminho do PDV |
 | `PDV_USUARIO` / `PDV_SENHA` | `340` / vazio | Login do PDV |
 | `CONFIRMAR_PDV_SE_RELATORIO_FALHAR` | `false` | Sem relatório, não mexe no PDV |
-| `LIMITAR_PELO_RELATORIO` | `true` | Só confirma os pedidos cujo número saiu no relatório; `false` confirma todos os TRAY da lista |
+| `LIMITAR_PELO_RELATORIO` | `true` | Só confirma os pedidos que saíram no relatório ou, sem a coluna Identificação, os que já estavam na lista do PDV. Deixe `true`: `false` fecha também os que chegarem durante a execução e, com a coluna Identificação, faz a automação pular quase todos |
 | `ABRIR_CAIXA` | `true` | Se o PDV disser que não existe sessão de caixa aberta, abre com F11 e ENT; `false` para e avisa. No `ENSAIO` nunca abre |
 | `MAX_VENDAS` | `500` | Limite de vendas por execução |
 | `MAX_PULADOS_SEGUIDOS` | `5` | Para depois de tantos pedidos seguidos com erro ao abrir; o aviso de Código IBGE não conta |
@@ -116,15 +116,16 @@ Remover: `schtasks /delete /tn "Automacao Tray" /f`.
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| `Resumos/Resumo Tray AAAA-MM-DD HHMM.html` | Um por execução (no ensaio, com ENSAIO no nome): avisos, hora do relatório, totais, tempo médio por venda e as partes Vendas confirmadas, Conferir à mão, Puladas, Não estavam no relatório e Fora do período do relatório |
-| `Resumos/Itens Tray AAAA-MM-DD HHMM.html` | Quanto saiu de cada produto, somando todos os pedidos do relatório (pelo código de barras). Sai impressa logo depois do relatório, menos no `ENSAIO`, e tem link no resumo. Linha sem código de barras, como a taxa de entrega, aparece fora da soma |
-| `Resumos/Relatorio Tray AAAA-MM-DD HHMM.csv` | Itens do relatório impresso, com o número de cada pedido; é a lista que limita o que pode ser fechado |
+| `Resumos/Resumo Tray AAAA-MM-DD HHMM.html` | Um por execução (no ensaio, com ENSAIO no nome): avisos, hora do relatório, totais, tempo médio por venda e as partes Vendas confirmadas, Conferir à mão, Puladas, Não estavam no relatório (ou Chegaram depois, sem a coluna Identificação) e Fora do período do relatório |
+| `Resumos/Relatorio Tray AAAA-MM-DD HHMM.csv` | Conteúdo do relatório impresso. Se tem o número dos pedidos, é a lista que limita o que pode ser fechado |
 | `automacao-tray.log` | Cada passo com data e hora; se a automação parar, a linha `PAROU` diz o motivo |
 
 ## Regras de segurança
 
 - Só abre pedidos com Forma Pgto TRAY e confere TRAY de novo na tela de Fechamento antes do ENT. As outras formas de pagamento são ignoradas.
-- Só fecha pedido cujo número está no CSV do relatório impresso. Se o CSV não for salvo, não imprime nem mexe no PDV. Se um pedido do relatório não aparecer na lista do PDV, avisa no resumo.
+- Com a coluna Identificação no relatório, só fecha pedido cujo número está no CSV dele. Se um pedido do relatório não aparecer na lista do PDV, avisa no resumo.
+- Sem essa coluna, lê a lista do PDV até o fim antes de começar e só fecha os TRAY que já estão nela. Se não conseguir ler até o fim, fecha todos os TRAY e avisa no resumo.
+- Se o CSV não for salvo, não imprime nem mexe no PDV.
 - Só finaliza depois que todos os produtos entraram na tela de venda.
 - Fecha cada pedido uma vez. Se ele continuar na lista, não fecha de novo: vai para Conferir à mão.
 - Lê o número e a hora de cada pedido em ampliações diferentes da tela até as leituras concordarem. Se não concordarem, pula o pedido e lista no resumo.
@@ -142,8 +143,9 @@ O `.gitignore` deixa fora o log e a pasta `Resumos/`, que têm nomes de clientes
 
 ## Limitações conhecidas
 
-- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. Em 28/12/2026 a 3.5 fechou 114 dos 115 pedidos do relatório em `AUTOMATICO` (1 pulado por cidade sem código IBGE). No mesmo dia, um `ENSAIO` parou na primeira abertura do PDV: a pergunta da base de dados abriu enquanto o script maximizava o PDV e ficou escondida atrás dele. A 3.7 corrige isso, a 3.8 cria a lista de itens e a 3.9 imprime a lista. As três passaram na simulação, e essas partes também no AutoHotkey 2.0.18 real, com janelas e impressora virtuais. Ainda não rodaram no notebook a 3.9 e a tarefa agendada das 05:00.
-- O OCR do Windows lê as datas do relatório, mas às vezes perde as horas. A 3.3 usa só o dia nesse caso; quem decide o que é fechado é o número do pedido.
+- A versão 3.1 rodou no notebook do caixa em 22/12/2026: `ENSAIO` completo e `PASSO` com 8 vendas fechadas, sem erro. Em 24/12/2026 a 3.3 abriu o caixa com F11 e fechou 5 vendas em `PASSO`, e a 3.4 fechou 16 em `AUTOMATICO`, sem erro. Em 28/12/2026 a 3.5 fechou 114 dos 115 pedidos do relatório em `AUTOMATICO` (1 pulado por cidade sem código IBGE). No mesmo dia, um `ENSAIO` parou na primeira abertura do PDV: a pergunta da base de dados abriu enquanto o script maximizava o PDV e ficou escondida atrás dele. A 3.7 corrige isso. A 3.7.1 aceita o relatório sem a coluna Identificação e não tem a lista de itens que existiu na 3.8 e na 3.9: em 29/12/2026 fechou 60 de 60 pedidos em `AUTOMATICO`. Ainda não há registro de uma execução às 05:00 pela tarefa agendada.
+- Sem a coluna Identificação, um pedido que entra entre a geração do relatório e a leitura da lista do PDV (1 min 32 s em 29/12/2026, com os dois programas fechados no começo) é fechado sem estar no papel.
+- O OCR do Windows lê as datas, mas quase sempre perde as horas. A 3.3 usa só o dia nesse caso; quem decide o que é fechado é o número do pedido.
 - Posições, cores e textos medidos no notebook do caixa (1366×768, 100%) em 21 e 22/12/2026. Atualização do Alpha7, outra resolução ou outro computador podem exigir novas medidas.
 - Telas desconhecidas (por exemplo, abertura de caixa) fazem a automação esperar e, se não conseguir seguir, parar com registro no log.
 - Tempo medido: 30 s por pedido (confirmação de 21/12/2026). Em 28/12/2026, em `AUTOMATICO`, a automação levou 9,7 s por pedido (114 vendas em 18 min).
