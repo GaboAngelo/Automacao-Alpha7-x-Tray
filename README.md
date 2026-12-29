@@ -86,11 +86,11 @@ Bloco `CONFIGURAÇÃO` no começo do `automacao-tray.ahk`:
 | --- | --- | --- |
 | `MODO` | `"ENSAIO"` | `"ENSAIO"`, `"PASSO"` ou `"AUTOMATICO"` (veja [Instalação](#instalação)) |
 | `A7_EXE` | `C:\Alpha7\A7Pharma\A7Pharma.exe` | Caminho do A7Pharma |
-| `A7_USUARIO` / `A7_SENHA` | `340` / vazio | Login do A7Pharma |
+| `A7_USUARIO` / `A7_SENHA` | `vazio` / vazio | Login do A7Pharma |
 | `PERFIL` | `Automacao Tray` | Perfil carregado no relatório |
 | `IMPRESSORA` | `EPSON L3150 Series` | Impressora do relatório, nome exato do Windows |
 | `PDV_EXE` | `C:\Alpha7\A7Pharma-PDV\A7Pharma-PDV.exe` | Caminho do PDV |
-| `PDV_USUARIO` / `PDV_SENHA` | `340` / vazio | Login do PDV |
+| `PDV_USUARIO` / `PDV_SENHA` | `vazio` / vazio | Login do PDV |
 | `CONFIRMAR_PDV_SE_RELATORIO_FALHAR` | `false` | Sem relatório, não mexe no PDV |
 | `LIMITAR_PELO_RELATORIO` | `true` | Só confirma os pedidos que saíram no relatório ou, sem a coluna Identificação, os que já estavam na lista do PDV. Deixe `true`: `false` fecha também os que chegarem durante a execução e, com a coluna Identificação, faz a automação pular quase todos |
 | `ABRIR_CAIXA` | `true` | Se o PDV disser que não existe sessão de caixa aberta, abre com F11 e ENT; `false` para e avisa. No `ENSAIO` nunca abre |
